@@ -1,0 +1,3 @@
+# Scripts run inside Linux, so they must keep Linux line endings even on Windows.
+* text=auto eol=lf
+*.png binary
