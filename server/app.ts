@@ -23,7 +23,7 @@ const origins = MODE === 'local' ? LOCAL_ORIGINS : [ORIGIN];
 const hosts = origins.map(o => new URL(o).host);
 
 mkdirSync(STATE, { recursive: true });
-const accounts = MODE === 'accounts' ? new Accounts(join(STATE, 'accounts.db')) : null;
+const accounts = MODE === 'accounts' ? new Accounts(join(STATE, 'accounts.db'), Number(process.env.SW_MAX_USERS || Infinity)) : null;
 const helpDb = existsSync(join(HELP, 'help.db')) ? new DatabaseSync(join(HELP, 'help.db'), { readOnly: true }) : null;
 
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.gif': 'image/gif', '.jpg': 'image/jpeg', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' };

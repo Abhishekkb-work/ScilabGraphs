@@ -21,8 +21,12 @@ bash /opt/scilab-web/app/deploy/build-app.sh
 bash /opt/scilab-web/app/deploy/start.sh
 ```
 
-Then open http://localhost:8470. The manual pages are prepared separately by the scripts in `inventory`.
+Then open http://localhost:8470. For the manual pages, also run `bash /opt/scilab-web/app/deploy/build-help.sh`.
+
+## Put it online
+
+See [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## Tests
 
-With the app running, run `npm test` in `/opt/scilab-web/app`. The current state and known gaps are in [docs/STATUS.md](docs/STATUS.md).
+Run `npm test` in `/opt/scilab-web/app`. The current state and known gaps are in [docs/STATUS.md](docs/STATUS.md).

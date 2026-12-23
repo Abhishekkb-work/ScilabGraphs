@@ -8,7 +8,7 @@ import http from 'node:http';
 import { WebSocket } from 'ws';
 
 const PORT = 8471, BASE = `http://localhost:${PORT}`, DATA = '/opt/scilab-web/test-data', STATE = '/opt/scilab-web/test-state';
-const env = { ...process.env, SW_MODE: 'accounts', SW_PORT: String(PORT), SW_ORIGIN: BASE, SW_DATA: DATA, SW_STATE: STATE, SW_SOCKET: '/run/scilab-web-test/manager.sock', SW_NAME: 'swsrvtest', SW_MAX_SESSIONS: '2', SW_QUOTA_MB: '60' };
+const env = { ...process.env, SW_MODE: 'accounts', SW_PORT: String(PORT), SW_ORIGIN: BASE, SW_DATA: DATA, SW_STATE: STATE, SW_SOCKET: '/run/scilab-web-test/manager.sock', SW_NAME: 'swsrvtest', SW_MAX_SESSIONS: '2', SW_MAX_USERS: '3', SW_BEHIND_PROXY: '1', SW_QUOTA_MB: '60' };
 let srv: ChildProcess;
 const clean = () => { rmSync(STATE, { recursive: true, force: true }); for (const m of existsSync(DATA + '/mnt') ? readdirSync(DATA + '/mnt') : []) try { execFileSync('umount', [`${DATA}/mnt/${m}`], { stdio: 'pipe' }); } catch { /* not mounted */ } rmSync(DATA, { recursive: true, force: true }); };
 before(async () => { clean(); srv = spawn('bash', ['deploy/start.sh'], { env, stdio: ['ignore', 'pipe', 'inherit'] }); await new Promise<void>((ok, no) => { srv.stdout!.on('data', d => String(d).includes('app ready') && ok()); setTimeout(() => no(new Error('server did not start')), 15000); }); });
@@ -47,6 +47,7 @@ test('two users get separate engines, variables and files, and a third is told t
   await Promise.all([A.run('secret = 41; mputl("private A", "a.txt");'), B.run('other = 7;')]);
   assert.match((await B.run('disp(isdef("secret"), isfile("a.txt"))')).out, /F\s+F/);
   const c = await person(), C = new Tab(c.cookie); assert.match((await C.until(e => e.ev === 'ended')).reason, /in use/);
+  const full = await post('/api/signup', { name: 'onemore', password: 'x'.repeat(12) }); assert.equal(full.status, 403); assert.match(await full.text(), /full/);
 });
 test('an idle session is paused, wakes quickly with its variables, and survives many naps', async () => {
   const name = execFileSync('docker', ['ps', '--filter', 'name=swsrvtest-', '--format', '{{.Names}}']).toString().trim().split('\n')[0]; const paused = () => execFileSync('docker', ['inspect', '--format', '{{.State.Paused}}', name]).toString().trim() === 'true';
@@ -65,6 +66,12 @@ test('sealed off: no network, no host files, no root, engine files read-only', a
   assert.match(await get('ls /mnt /opt/scilab-web /var/run/docker.sock /host'), /(?:No such file|cannot access)/); assert.doesNotMatch(await get('ls /mnt'), /c|wsl/);
   assert.match(await get('touch /opt/scilab/x /etc/x'), /Read-only|denied/); assert.match(await get('cat /etc/shadow'), /denied/); for (const n of execFileSync('docker', ['ps', '--filter', 'name=swsrvtest-', '--format', '{{.Names}}']).toString().trim().split('\n')) assert.equal(execFileSync('docker', ['inspect', '--format', '{{.HostConfig.Runtime}} {{.HostConfig.NetworkMode}} {{.HostConfig.ReadonlyRootfs}} {{.Config.User}}', n]).toString().trim(), 'runsc none true user'); assert.doesNotMatch(await get('ps ax'), /node|dockerd/);
   await A.run('host("ln -s /etc/passwd leak.txt; ln -s / root");'); assert.match((await A.ask('read', { path: 'leak.txt' })).error, /outside/); assert.match((await A.ask('read', { path: 'root/etc/passwd' })).error, /outside/); assert.match((await A.ask('read', { path: '../../../etc/passwd' })).error, /outside|no longer/);
+});
+test('a backup taken while people work holds the accounts and both users\' files', async () => {
+  await B.run('mputl("private B", "b.txt");'); const out = '/opt/scilab-web/test-backups'; rmSync(out, { recursive: true, force: true });
+  try { execFileSync('bash', ['deploy/backup.sh'], { env: { ...env, SW_BACKUPS: out }, stdio: 'pipe' }); const day = out + '/' + readdirSync(out)[0]; assert.equal(readdirSync(out).length, 1); assert.ok(existsSync(day + '/accounts.db'));
+    const all = readdirSync(day).filter(f => f.endsWith('.tar.gz')).map(f => execFileSync('tar', ['-xzOf', day + '/' + f, '--wildcards', './?.txt']).toString()).sort(); assert.deepEqual(all, ['private A\n', 'private B\n']);
+  } finally { rmSync(out, { recursive: true, force: true }); }
 });
 test('storage limit is enforced and the session survives it', async () => {
   await A.run('host("dd if=/dev/zero of=big.bin bs=1M count=100 2>/dev/null");'); const l = await A.ask('ls'); assert.ok(l.total < 62e6, String(l.total));

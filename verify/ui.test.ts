@@ -1,10 +1,15 @@
-// Drives the built app in a real browser against the real engine. Needs the app running: bash deploy/start.sh
+// Drives the built app in a real browser against the real engine. Starts its own copy of the app with its own storage,
+// so it never touches the session or files of someone using the app. SW_URL points it at another copy instead.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, rmSync, existsSync, readdirSync } from 'node:fs';
+import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { AxeBuilder } from '@axe-core/playwright';
-const URL_ = process.env.SW_URL ?? 'http://localhost:8470', OUT = process.env.SW_SHOTS ?? '/tmp/shots'; mkdirSync(OUT, { recursive: true });
+const URL_ = process.env.SW_URL ?? 'http://localhost:8475', OUT = process.env.SW_SHOTS ?? '/tmp/shots'; mkdirSync(OUT, { recursive: true });
+const OWN = '/opt/scilab-web/ui-test'; let srv: ChildProcess | undefined;
+const clean = () => { for (const m of existsSync(OWN + '/data/mnt') ? readdirSync(OWN + '/data/mnt') : []) try { execFileSync('umount', [`${OWN}/data/mnt/${m}`], { stdio: 'pipe' }); } catch { /* not mounted */ } rmSync(OWN, { recursive: true, force: true }); };
+const startApp = async () => { clean(); mkdirSync(OWN); srv = spawn('bash', ['deploy/start.sh'], { env: { ...process.env, SW_MODE: 'local', SW_PORT: '8475', SW_ORIGIN: URL_, SW_NAME: 'swuitest', SW_DATA: OWN + '/data', SW_STATE: OWN + '/state', SW_SOCKET: '/run/scilab-web-ui/manager.sock' }, stdio: ['ignore', 'pipe', 'inherit'] }); await new Promise<void>((ok, no) => { srv!.stdout!.on('data', d => String(d).includes('app ready') && ok()); setTimeout(() => no(new Error('the app did not start')), 15000); }); };
 let b: Browser, cx: BrowserContext, p: Page; const errors: string[] = []; const tag = 't' + Date.now().toString(36);
 const listen = (q: Page) => { q.on('pageerror', e => errors.push(e.message)); q.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|WebSocket connection|ERR_INTERNET/.test(m.text())) errors.push(m.text()); }); q.setDefaultTimeout(8000); };
 const ready = (q = p) => q.locator('.state.ok').waitFor({ timeout: 60000 });
@@ -16,11 +21,11 @@ const code = async (t: string, q = p) => { await q.locator('.cm-content').click(
 const discard = async () => { const d = p.getByRole('button', { name: 'Discard changes' }); await p.waitForTimeout(100); if (await d.isVisible()) await d.click(); };
 const more = (v: string) => p.getByLabel('Diagram actions').selectOption(v);
 const axe = async (name: string, q = p) => { const r = await new AxeBuilder({ page: q }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze(); assert.deepEqual(r.violations.map(v => `${name}: ${v.id} ${v.nodes.slice(0, 3).map(n => n.target + ' ' + (n.any[0]?.message ?? '')).join(' | ')}`), []); };
-before(async () => { b = await chromium.launch(); cx = await b.newContext({ viewport: { width: 1366, height: 820 }, acceptDownloads: true }); p = await cx.newPage(); listen(p); await p.goto(URL_); await ready();
+before(async () => { if (!process.env.SW_URL) await startApp(); b = await chromium.launch(); cx = await b.newContext({ viewport: { width: 1366, height: 820 }, acceptDownloads: true }); p = await cx.newPage(); listen(p); await p.goto(URL_); await ready();
   // The first command waits for the engine's warm-up, which is slow while other suites are starting engines too.
   await p.locator('#cmd').fill('clear; close(winsid())'); await p.keyboard.press('Enter'); await p.waitForFunction(() => (document.querySelector('#cmd') as HTMLTextAreaElement).value === '', null, { timeout: 60000 }); await p.waitForTimeout(150); await ready(); });
 beforeEach(async () => { for (let i = 0; i < 4 && await p.locator('dialog[open]').count(); i++) await p.keyboard.press('Escape'); });
-after(async () => { try { const q = await b.newPage(); await q.goto(URL_); await ready(q); await cmd(`clear; close all; mdelete("${tag}*.csv"); rmdir("${tag}", "s")`, q); } catch { /* the engine may be gone after a failure */ } await b.close(); });
+after(async () => { try { const q = await b.newPage(); await q.goto(URL_); await ready(q); await cmd(`clear; close all; mdelete("${tag}*.csv"); rmdir("${tag}", "s")`, q); } catch { /* the engine may be gone after a failure */ } await b.close(); if (srv) { srv.kill('SIGTERM'); await new Promise(r => srv!.on('exit', r)); clean(); } });
 
 test('console: results, errors, unfinished blocks, history and answers to input()', async () => {
   await cmd('a = 6 * 7'); await has(/a\s+=\s+42/); await cmd('b = undefined_thing'); await has(/Undefined variable: undefined_thing/);

@@ -12,7 +12,9 @@ export class Problem extends Error { status: number; constructor(status: number,
 
 export class Accounts {
   private db: DatabaseSync; private tries = new Map<string, { n: number; until: number }>();
-  constructor(path: string) {
+  private max: number;
+  constructor(path: string, max = Infinity) {
+    this.max = max;
     this.db = new DatabaseSync(path);
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, salt BLOB NOT NULL, hash BLOB NOT NULL, made INTEGER NOT NULL);
@@ -38,6 +40,7 @@ export class Accounts {
   async signUp(name: unknown, pass: unknown, ip: string) {
     const [n, p] = this.read(name, pass); this.limit('up:' + ip, 5, 60);
     if (this.db.prepare('SELECT 1 FROM users WHERE name=?').get(n)) throw new Problem(409, 'That user name is taken.');
+    if ((this.db.prepare('SELECT count(*) AS n FROM users').get() as any).n >= this.max) throw new Problem(403, 'This site is full, so new accounts are closed for now.');
     const id = randomBytes(10).toString('hex'), salt = randomBytes(16);
     const hash = await kdf(p, salt, 32, COST);
     try { this.db.prepare('INSERT INTO users VALUES(?,?,?,?,?)').run(id, n, salt, hash, Date.now()); }
